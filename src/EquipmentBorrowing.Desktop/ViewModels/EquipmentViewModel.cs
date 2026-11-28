@@ -4,18 +4,14 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using EquipmentBorrowing.Application.Services;
+using EquipmentBorrowing.Desktop.Services;
 using EquipmentBorrowing.Domain;
-using EquipmentBorrowing.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace EquipmentBorrowing.Desktop.ViewModels;
 
 public partial class EquipmentViewModel : ViewModelBase
 {
-    private readonly BorrowEquipmentService? _borrowService;
-    private readonly EquipmentService? _equipmentService;
-    private readonly StudentService? _studentService;
+    private readonly EquipmentBorrowingApiClient? _apiClient;
 
     public ObservableCollection<Equipment> EquipmentList { get; } = new();
     public ObservableCollection<Student> Students { get; } = new();
@@ -49,7 +45,10 @@ public partial class EquipmentViewModel : ViewModelBase
     [ObservableProperty]
     private string _editDescription = string.Empty;
 
-    // Feedback Banner
+    // Loading & Feedback Banner
+    [ObservableProperty]
+    private bool _isLoading;
+
     [ObservableProperty]
     private string? _feedbackMessage;
 
@@ -61,21 +60,17 @@ public partial class EquipmentViewModel : ViewModelBase
 
     public Action? OnBorrowSucceeded { get; set; }
 
-    // Fallback constructor
-    public EquipmentViewModel() : this(null!, null!, null!)
+    public EquipmentViewModel() : this(null!)
     {
     }
 
-    // DI Constructor
-    public EquipmentViewModel(
-        BorrowEquipmentService? borrowService,
-        EquipmentService? equipmentService = null,
-        StudentService? studentService = null)
+    public EquipmentViewModel(EquipmentBorrowingApiClient? apiClient)
     {
-        _borrowService = borrowService;
-        _equipmentService = equipmentService;
-        _studentService = studentService;
-        Refresh();
+        _apiClient = apiClient;
+        if (_apiClient != null)
+        {
+            _ = RefreshAsync();
+        }
     }
 
     partial void OnSelectedEquipmentChanged(Equipment? value)
@@ -94,40 +89,63 @@ public partial class EquipmentViewModel : ViewModelBase
         }
     }
 
-    public void Refresh()
+    public void Refresh() => _ = RefreshAsync();
+
+    [RelayCommand]
+    public async Task RefreshAsync()
     {
-        EquipmentList.Clear();
-        Students.Clear();
+        if (_apiClient == null) return;
 
-        if (_equipmentService != null)
+        IsLoading = true;
+        try
         {
-            var equipmentFromDb = _equipmentService.GetAllEquipmentAsync().GetAwaiter().GetResult();
-            foreach (var item in equipmentFromDb.OrderBy(e => e.Name))
-            {
-                EquipmentList.Add(item);
-            }
-        }
+            var eqTask = _apiClient.GetEquipmentAsync();
+            var stTask = _apiClient.GetStudentsAsync();
+            await Task.WhenAll(eqTask, stTask);
 
-        if (_studentService != null)
+            var eqRes = eqTask.Result;
+            var stRes = stTask.Result;
+
+            if (!eqRes.IsSuccess)
+            {
+                ShowFeedback(eqRes.ErrorMessage ?? "Failed to load equipment from API.", false);
+                return;
+            }
+
+            if (!stRes.IsSuccess)
+            {
+                ShowFeedback(stRes.ErrorMessage ?? "Failed to load students from API.", false);
+                return;
+            }
+
+            EquipmentList.Clear();
+            foreach (var item in (eqRes.Data ?? new()).OrderBy(e => e.Name))
+            {
+                EquipmentList.Add(new Equipment(item.Id, item.EquipmentCode, item.Name, item.Description, item.IsAvailable));
+            }
+
+            Students.Clear();
+            foreach (var s in (stRes.Data ?? new()).OrderBy(s => s.FullName))
+            {
+                Students.Add(new Student(s.Id, s.StudentNumber, s.FullName, s.Contact, s.IsEligible));
+            }
+
+            if (EquipmentList.Count > 0 && (SelectedEquipment is null || !EquipmentList.Any(e => e.Id == SelectedEquipment.Id)))
+                SelectedEquipment = EquipmentList[0];
+
+            if (Students.Count > 0 && (SelectedStudent is null || !Students.Any(s => s.Id == SelectedStudent.Id)))
+                SelectedStudent = Students[0];
+        }
+        finally
         {
-            var studentsFromDb = _studentService.GetAllStudentsAsync().GetAwaiter().GetResult();
-            foreach (var s in studentsFromDb.OrderBy(s => s.Name))
-            {
-                Students.Add(s);
-            }
+            IsLoading = false;
         }
-
-        if (EquipmentList.Count > 0 && (SelectedEquipment is null || !EquipmentList.Any(e => e.Id == SelectedEquipment.Id)))
-            SelectedEquipment = EquipmentList[0];
-
-        if (Students.Count > 0 && (SelectedStudent is null || !Students.Any(s => s.Id == SelectedStudent.Id)))
-            SelectedStudent = Students[0];
     }
 
     [RelayCommand]
     private async Task BorrowEquipmentAsync()
     {
-        if (_borrowService is null) return;
+        if (_apiClient is null) return;
 
         if (SelectedEquipment is null)
         {
@@ -141,57 +159,73 @@ public partial class EquipmentViewModel : ViewModelBase
             return;
         }
 
-        if (!ExpectedReturnDate.HasValue || ExpectedReturnDate.Value.Date < DateTime.Today)
+        if (!ExpectedReturnDate.HasValue || ExpectedReturnDate.Value.Date <= DateTime.Today)
         {
-            ShowFeedback("Expected return date must be today or in the future.", false);
+            ShowFeedback("Expected return date must be later than today.", false);
             return;
         }
 
-        var result = await _borrowService.ExecuteAsync(
-            studentId: SelectedStudent.Id,
-            equipmentId: SelectedEquipment.Id,
-            expectedReturnDate: ExpectedReturnDate.Value);
+        IsLoading = true;
+        try
+        {
+            var result = await _apiClient.BorrowSingleAsync(
+                studentId: SelectedStudent.Id,
+                equipmentId: SelectedEquipment.Id,
+                expectedReturnDate: ExpectedReturnDate.Value);
 
-        if (result.Success)
-        {
-            ShowFeedback($"SUCCESS! Borrowing #{result.BorrowingId} recorded for {SelectedStudent.Name}.", true);
-            Refresh();
-            OnBorrowSucceeded?.Invoke();
+            if (result.IsSuccess)
+            {
+                ShowFeedback($"SUCCESS! Borrowing #{result.Data?.Id} recorded for {SelectedStudent.Name}.", true);
+                await RefreshAsync();
+                OnBorrowSucceeded?.Invoke();
+            }
+            else
+            {
+                ShowFeedback($"FAILED: {result.ErrorMessage}", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback($"FAILED: {result.ErrorMessage}", false);
+            IsLoading = false;
         }
     }
 
     [RelayCommand]
     public async Task RegisterEquipmentAsync()
     {
-        if (_equipmentService is null) return;
+        if (_apiClient is null) return;
 
-        var result = await _equipmentService.RegisterEquipmentAsync(
-            NewIdentifier,
-            NewName,
-            string.IsNullOrWhiteSpace(NewDescription) ? null : NewDescription);
-
-        if (result.Success)
+        IsLoading = true;
+        try
         {
-            ShowFeedback(result.Message, true);
-            NewIdentifier = string.Empty;
-            NewName = string.Empty;
-            NewDescription = string.Empty;
-            Refresh();
+            var result = await _apiClient.CreateEquipmentAsync(
+                NewIdentifier,
+                NewName,
+                string.IsNullOrWhiteSpace(NewDescription) ? null : NewDescription);
+
+            if (result.IsSuccess)
+            {
+                ShowFeedback($"Equipment '{NewName}' registered successfully.", true);
+                NewIdentifier = string.Empty;
+                NewName = string.Empty;
+                NewDescription = string.Empty;
+                await RefreshAsync();
+            }
+            else
+            {
+                ShowFeedback(result.ErrorMessage ?? "Failed to register equipment.", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback(result.Message, false);
+            IsLoading = false;
         }
     }
 
     [RelayCommand]
     public async Task UpdateEquipmentAsync()
     {
-        if (_equipmentService is null) return;
+        if (_apiClient is null) return;
 
         if (SelectedEquipment is null)
         {
@@ -199,22 +233,30 @@ public partial class EquipmentViewModel : ViewModelBase
             return;
         }
 
-        var result = await _equipmentService.UpdateEquipmentAsync(
-            SelectedEquipment.Id,
-            EditIdentifier,
-            EditName,
-            string.IsNullOrWhiteSpace(EditDescription) ? null : EditDescription);
+        IsLoading = true;
+        try
+        {
+            var result = await _apiClient.UpdateEquipmentAsync(
+                SelectedEquipment.Id,
+                EditIdentifier,
+                EditName,
+                string.IsNullOrWhiteSpace(EditDescription) ? null : EditDescription);
 
-        if (result.Success)
-        {
-            ShowFeedback(result.Message, true);
-            var currentId = SelectedEquipment.Id;
-            Refresh();
-            SelectedEquipment = EquipmentList.FirstOrDefault(e => e.Id == currentId);
+            if (result.IsSuccess)
+            {
+                ShowFeedback("Equipment details updated successfully.", true);
+                var currentId = SelectedEquipment.Id;
+                await RefreshAsync();
+                SelectedEquipment = EquipmentList.FirstOrDefault(e => e.Id == currentId);
+            }
+            else
+            {
+                ShowFeedback(result.ErrorMessage ?? "Failed to update equipment.", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback(result.Message, false);
+            IsLoading = false;
         }
     }
 

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using EquipmentBorrowing.Application.Services;
+using EquipmentBorrowing.Desktop.Services;
 using EquipmentBorrowing.Domain;
 
 namespace EquipmentBorrowing.Desktop.ViewModels;
@@ -24,9 +24,7 @@ public partial class SelectableEquipmentItem : ObservableObject
 
 public partial class MultiItemBorrowViewModel : ViewModelBase
 {
-    private readonly BorrowEquipmentService? _borrowService;
-    private readonly StudentService? _studentService;
-    private readonly EquipmentService? _equipmentService;
+    private readonly EquipmentBorrowingApiClient? _apiClient;
 
     public ObservableCollection<Student> Students { get; } = new();
     public ObservableCollection<SelectableEquipmentItem> AvailableEquipment { get; } = new();
@@ -41,6 +39,9 @@ public partial class MultiItemBorrowViewModel : ViewModelBase
     private bool _simulateTransactionFailure;
 
     [ObservableProperty]
+    private bool _isLoading;
+
+    [ObservableProperty]
     private string? _feedbackMessage;
 
     [ObservableProperty]
@@ -51,37 +52,50 @@ public partial class MultiItemBorrowViewModel : ViewModelBase
 
     public Action? OnMultiBorrowSucceeded { get; set; }
 
-    // Fallback constructor
-    public MultiItemBorrowViewModel() : this(null!, null!, null!)
+    public MultiItemBorrowViewModel() : this(null!)
     {
     }
 
-    // DI Constructor
-    public MultiItemBorrowViewModel(
-        BorrowEquipmentService? borrowService,
-        StudentService? studentService,
-        EquipmentService? equipmentService)
+    public MultiItemBorrowViewModel(EquipmentBorrowingApiClient? apiClient)
     {
-        _borrowService = borrowService;
-        _studentService = studentService;
-        _equipmentService = equipmentService;
-
-        _ = LoadDataAsync();
+        _apiClient = apiClient;
+        if (_apiClient != null)
+        {
+            _ = LoadDataAsync();
+        }
     }
 
     [RelayCommand]
     public async Task LoadDataAsync()
     {
-        if (_studentService is null || _equipmentService is null) return;
+        if (_apiClient is null) return;
 
+        IsLoading = true;
         try
         {
-            // Load students
-            var studentsList = await _studentService.GetAllStudentsAsync();
-            Students.Clear();
-            foreach (var student in studentsList.Where(s => s.IsEligible).OrderBy(s => s.Name))
+            var stTask = _apiClient.GetStudentsAsync();
+            var eqTask = _apiClient.GetEquipmentAsync(available: true);
+            await Task.WhenAll(stTask, eqTask);
+
+            var stRes = stTask.Result;
+            var eqRes = eqTask.Result;
+
+            if (!stRes.IsSuccess)
             {
-                Students.Add(student);
+                ShowFeedback(stRes.ErrorMessage ?? "Failed to load students.", false);
+                return;
+            }
+
+            if (!eqRes.IsSuccess)
+            {
+                ShowFeedback(eqRes.ErrorMessage ?? "Failed to load equipment.", false);
+                return;
+            }
+
+            Students.Clear();
+            foreach (var student in (stRes.Data ?? new()).Where(s => s.IsEligible).OrderBy(s => s.FullName))
+            {
+                Students.Add(new Student(student.Id, student.StudentNumber, student.FullName, student.Contact, student.IsEligible));
             }
 
             if (Students.Count > 0 && (SelectedStudent is null || !Students.Any(s => s.Id == SelectedStudent.Id)))
@@ -89,24 +103,22 @@ public partial class MultiItemBorrowViewModel : ViewModelBase
                 SelectedStudent = Students[0];
             }
 
-            // Load available equipment
-            var equipmentList = await _equipmentService.GetAllEquipmentAsync();
             AvailableEquipment.Clear();
-            foreach (var eq in equipmentList.Where(e => e.IsAvailable).OrderBy(e => e.Name))
+            foreach (var eq in (eqRes.Data ?? new()).OrderBy(e => e.Name))
             {
-                AvailableEquipment.Add(new SelectableEquipmentItem(eq));
+                AvailableEquipment.Add(new SelectableEquipmentItem(new Equipment(eq.Id, eq.EquipmentCode, eq.Name, eq.Description, eq.IsAvailable)));
             }
         }
-        catch (Exception ex)
+        finally
         {
-            ShowFeedback($"Failed to load data: {ex.Message}", false);
+            IsLoading = false;
         }
     }
 
     [RelayCommand]
     public async Task CheckoutMultiAsync()
     {
-        if (_borrowService is null) return;
+        if (_apiClient is null) return;
 
         if (SelectedStudent is null)
         {
@@ -129,22 +141,29 @@ public partial class MultiItemBorrowViewModel : ViewModelBase
 
         var selectedIds = selectedItems.Select(x => x.Item.Id).ToList();
 
-        var result = await _borrowService.ExecuteMultiAsync(
-            SelectedStudent.Id,
-            selectedIds,
-            ExpectedReturnDate.Value,
-            SimulateTransactionFailure);
+        IsLoading = true;
+        try
+        {
+            var result = await _apiClient.CheckoutBatchAsync(
+                SelectedStudent.Id,
+                selectedIds,
+                ExpectedReturnDate.Value);
 
-        if (result.Success)
-        {
-            var idString = string.Join(", #", result.BorrowingIds);
-            ShowFeedback($"SUCCESS! Atomically checked out {selectedIds.Count} items for {SelectedStudent.Name}. Borrowing IDs: #{idString}", true);
-            await LoadDataAsync();
-            OnMultiBorrowSucceeded?.Invoke();
+            if (result.IsSuccess)
+            {
+                var count = result.Data?.Borrowings?.Count ?? selectedIds.Count;
+                ShowFeedback($"SUCCESS! Atomically checked out {count} items for {SelectedStudent.Name}.", true);
+                await LoadDataAsync();
+                OnMultiBorrowSucceeded?.Invoke();
+            }
+            else
+            {
+                ShowFeedback($"FAILED: {result.ErrorMessage}", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback($"FAILED: {result.ErrorMessage}", false);
+            IsLoading = false;
         }
     }
 

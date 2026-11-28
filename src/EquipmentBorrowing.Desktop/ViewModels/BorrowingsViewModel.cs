@@ -4,23 +4,21 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using EquipmentBorrowing.Application.Interfaces;
-using EquipmentBorrowing.Application.Services;
-using EquipmentBorrowing.Domain;
-using EquipmentBorrowing.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
+using EquipmentBorrowing.Desktop.Services;
 
 namespace EquipmentBorrowing.Desktop.ViewModels;
 
 public partial class BorrowingsViewModel : ViewModelBase
 {
-    private readonly ReturnEquipmentService _returnService;
-    private readonly IBorrowingRepository _borrowingRepository;
+    private readonly EquipmentBorrowingApiClient? _apiClient;
 
     public ObservableCollection<BorrowingItemDisplay> ActiveBorrowings { get; } = new();
 
     [ObservableProperty]
     private BorrowingItemDisplay? _selectedBorrowing;
+
+    [ObservableProperty]
+    private bool _isLoading;
 
     [ObservableProperty]
     private string? _feedbackMessage;
@@ -33,69 +31,94 @@ public partial class BorrowingsViewModel : ViewModelBase
 
     public Action? OnReturnSucceeded { get; set; }
 
-    // Fallback constructor
-    public BorrowingsViewModel() : this(null!, null!)
+    public BorrowingsViewModel() : this(null!)
     {
     }
 
-    // DI Constructor
-    public BorrowingsViewModel(
-        ReturnEquipmentService returnService,
-        IBorrowingRepository borrowingRepository)
+    public BorrowingsViewModel(EquipmentBorrowingApiClient? apiClient)
     {
-        _returnService = returnService;
-        _borrowingRepository = borrowingRepository;
-        Refresh();
-    }
-
-    public void Refresh()
-    {
-        ActiveBorrowings.Clear();
-
-        if (_borrowingRepository is null) return;
-
-        var activeDtos = _borrowingRepository.GetActiveBorrowingsAsync().GetAwaiter().GetResult();
-        foreach (var b in activeDtos)
+        _apiClient = apiClient;
+        if (_apiClient != null)
         {
-            ActiveBorrowings.Add(new BorrowingItemDisplay(
-                b.Id,
-                b.StudentName,
-                b.StudentId,
-                b.EquipmentName,
-                b.EquipmentId,
-                b.DateBorrowed,
-                b.ExpectedReturnDate
-            ));
+            _ = RefreshAsync();
         }
+    }
 
-        if (ActiveBorrowings.Count > 0)
-            SelectedBorrowing = ActiveBorrowings[0];
-        else
-            SelectedBorrowing = null;
+    public void Refresh() => _ = RefreshAsync();
+
+    [RelayCommand]
+    public async Task RefreshAsync()
+    {
+        if (_apiClient is null) return;
+
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.QueryBorrowingsAsync(status: "Active");
+            if (!res.IsSuccess)
+            {
+                ShowFeedback(res.ErrorMessage ?? "Failed to load active borrowings.", false);
+                return;
+            }
+
+            ActiveBorrowings.Clear();
+            foreach (var b in (res.Data ?? new()).OrderBy(x => x.ExpectedReturnDate))
+            {
+                DateTime.TryParse(b.BorrowedDate, out var borrowedDate);
+                DateTime.TryParse(b.ExpectedReturnDate, out var dueDate);
+
+                ActiveBorrowings.Add(new BorrowingItemDisplay(
+                    b.Id,
+                    b.FullName,
+                    b.StudentId,
+                    b.EquipmentName,
+                    b.EquipmentId,
+                    borrowedDate,
+                    dueDate
+                ));
+            }
+
+            if (ActiveBorrowings.Count > 0)
+                SelectedBorrowing = ActiveBorrowings[0];
+            else
+                SelectedBorrowing = null;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
     }
 
     [RelayCommand]
     private async Task ReturnEquipmentAsync()
     {
+        if (_apiClient is null) return;
+
         if (SelectedBorrowing is null)
         {
             ShowFeedback("Please select an active borrowing record from the list.", false);
             return;
         }
 
-        var result = await _returnService.ExecuteAsync(
-            studentId: SelectedBorrowing.StudentId,
-            equipmentId: SelectedBorrowing.EquipmentId);
+        IsLoading = true;
+        try
+        {
+            var result = await _apiClient.ReturnBorrowingAsync(SelectedBorrowing.Id);
 
-        if (result.Success)
-        {
-            ShowFeedback($"SUCCESS! Equipment '{SelectedBorrowing.EquipmentName}' returned successfully.", true);
-            Refresh();
-            OnReturnSucceeded?.Invoke();
+            if (result.IsSuccess)
+            {
+                ShowFeedback($"SUCCESS! Equipment '{SelectedBorrowing.EquipmentName}' returned successfully.", true);
+                await RefreshAsync();
+                OnReturnSucceeded?.Invoke();
+            }
+            else
+            {
+                ShowFeedback($"FAILED: {result.ErrorMessage}", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback($"FAILED: {result.ErrorMessage}", false);
+            IsLoading = false;
         }
     }
 
@@ -107,7 +130,6 @@ public partial class BorrowingsViewModel : ViewModelBase
     }
 }
 
-// Display model for the UI
 public class BorrowingItemDisplay
 {
     public int Id { get; }

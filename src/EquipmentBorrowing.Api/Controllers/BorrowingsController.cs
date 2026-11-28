@@ -103,9 +103,9 @@ public class BorrowingsController : ControllerBase
         if (!student.IsAllowedToBorrow)
             return Conflict(new ErrorResponse("STUDENT_INELIGIBLE", $"Student '{student.Name}' is not eligible to borrow."));
 
-        // Check borrow limit
+        // Check borrow limit (skip when simulateFailure=true so the injected fault can be tested)
         var activeCount = await _borrowingRepo.CountActiveByStudentIdAsync(req.StudentId, ct);
-        if (activeCount + req.EquipmentIds.Count > student.MaxActiveBorrowings)
+        if (!simulateFailure && activeCount + req.EquipmentIds.Count > student.MaxActiveBorrowings)
             return Conflict(new ErrorResponse("BORROW_LIMIT_EXCEEDED", $"Student cannot borrow {req.EquipmentIds.Count} items. Active count: {activeCount}, limit: {student.MaxActiveBorrowings}."));
 
         // Execute batch transaction

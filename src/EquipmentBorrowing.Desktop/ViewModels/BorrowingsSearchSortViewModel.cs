@@ -4,13 +4,14 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EquipmentBorrowing.Application.DTOs;
-using EquipmentBorrowing.Application.Services;
+using EquipmentBorrowing.Desktop.Services;
+using EquipmentBorrowing.Domain;
 
 namespace EquipmentBorrowing.Desktop.ViewModels;
 
 public partial class BorrowingsSearchSortViewModel : ViewModelBase
 {
-    private readonly BorrowingHistoryService? _historyService;
+    private readonly EquipmentBorrowingApiClient? _apiClient;
 
     [ObservableProperty]
     private string _searchText = string.Empty;
@@ -42,34 +43,69 @@ public partial class BorrowingsSearchSortViewModel : ViewModelBase
     {
     }
 
-    public BorrowingsSearchSortViewModel(BorrowingHistoryService? historyService)
+    public BorrowingsSearchSortViewModel(EquipmentBorrowingApiClient? apiClient)
     {
-        _historyService = historyService;
-        _ = SearchAsync();
+        _apiClient = apiClient;
+        if (_apiClient != null)
+        {
+            _ = SearchAsync();
+        }
     }
 
     [RelayCommand]
     public async Task SearchAsync()
     {
-        if (_historyService is null) return;
+        if (_apiClient is null) return;
 
         IsLoading = true;
         try
         {
-            var list = await _historyService.SearchBorrowingsAsync(
-                SearchText,
-                SelectedStatusFilter,
-                SelectedSortField,
-                SortAscending);
+            var statusStr = SelectedStatusFilter.ToString();
+            var sortStr = SelectedSortField == BorrowingSortField.CheckoutDate ? "borrowedDate" : "expectedReturnDate";
+            var dirStr = SortAscending ? "asc" : "desc";
+
+            var res = await _apiClient.QueryBorrowingsAsync(
+                search: SearchText,
+                status: statusStr,
+                sort: sortStr,
+                direction: dirStr);
 
             Results.Clear();
-            foreach (var item in list)
+            if (res.IsSuccess && res.Data != null)
             {
-                Results.Add(item);
-            }
+                foreach (var item in res.Data)
+                {
+                    DateTime.TryParse(item.BorrowedDate, out var dateBorrowed);
+                    DateTime.TryParse(item.ExpectedReturnDate, out var expectedDate);
+                    DateTime? actualDate = null;
+                    if (!string.IsNullOrEmpty(item.ReturnedDate) && DateTime.TryParse(item.ReturnedDate, out var ad))
+                        actualDate = ad;
 
-            HasNoResults = Results.Count == 0;
-            ResultsCountMessage = $"{Results.Count} record(s) found";
+                    Enum.TryParse<BorrowingStatus>(item.Status, out var status);
+
+                    Results.Add(new BorrowingRecordDto(
+                        item.Id,
+                        item.StudentId,
+                        item.StudentNumber,
+                        item.FullName,
+                        item.EquipmentId,
+                        item.EquipmentCode,
+                        item.EquipmentName,
+                        dateBorrowed,
+                        expectedDate,
+                        actualDate,
+                        status
+                    ));
+                }
+
+                HasNoResults = Results.Count == 0;
+                ResultsCountMessage = $"{Results.Count} record(s) found";
+            }
+            else
+            {
+                HasNoResults = true;
+                ResultsCountMessage = res.ErrorMessage ?? "Search failed.";
+            }
         }
         catch (Exception ex)
         {
