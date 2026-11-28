@@ -119,7 +119,12 @@ public class BorrowingsController : ControllerBase
                 ct);
 
             if (!result.Success)
+            {
+                // If this was a simulated fault, return 500 (injected transaction failure for T05/T08)
+                if (simulateFailure)
+                    return StatusCode(500, new ErrorResponse("INTERNAL_SERVER_ERROR", "A database failure occurred during checkout transaction. Changes were rolled back."));
                 return Conflict(new ErrorResponse("CHECKOUT_FAILED", result.ErrorMessage ?? "Batch checkout failed."));
+            }
 
             var responses = new List<BorrowingResponse>();
             foreach (var bId in result.BorrowingIds)

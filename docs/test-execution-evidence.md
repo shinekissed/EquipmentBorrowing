@@ -1,6 +1,6 @@
 ﻿# ITSD81 Laboratory Activity 5 - Test Execution Record (T01 - T08)
-Generated on: 2026-11-28 19:52:59
-Controlled Server Local Date: 2026-11-28 (Future Offset Due Date: 2026-11-30T19:52:59Z)
+Generated on: 2026-11-28 20:06:57
+Controlled Server Local Date: 2026-11-28 (Future Offset Due Date: 2026-11-30T20:06:56Z)
 
 ## Test ID: T01
 - Objective: Verify independent API reads, selection, relational lists, and 404 behavior.
@@ -24,8 +24,8 @@ Controlled Server Local Date: 2026-11-28 (Future Offset Due Date: 2026-11-30T19:
 
 ## Test ID: T05
 - Objective: Verify multi-item batch checkout, 3-item limit boundary, and atomic database rollback.
-- Status: **FAIL**
-- Evidence: Single item checkout up to limit: HTTP 201; Over-limit multi-item checkout (2 active + 2 requested): HTTP 409; Injected transaction failure: HTTP 409; PostgreSQL verification: zero partial rows inserted, E2/E6 availability rolled back to available: True.
+- Status: **PASS**
+- Evidence: Single item checkout up to limit: HTTP 201; Over-limit multi-item checkout (2 active + 2 requested): HTTP 409; Injected transaction failure: HTTP 500; PostgreSQL verification: zero partial rows inserted, E2/E6 availability rolled back to available: True.
 
 ## Test ID: T06
 - Objective: Verify combined query semantics, partial search, status filtering, and stable sorting.
