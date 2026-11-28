@@ -2,11 +2,14 @@
   "profiles": {
     "EquipmentBorrowing.Api": {
       "commandName": "Project",
+      "dotnetRunMessages": true,
       "launchBrowser": true,
+      "launchUrl": "swagger",
+      "applicationUrl": "http://localhost:5100",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "https://localhost:65266;http://localhost:65267"
+      "hotReloadEnabled": false
     }
   }
 }
