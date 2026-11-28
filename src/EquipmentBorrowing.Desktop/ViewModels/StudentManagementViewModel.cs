@@ -4,14 +4,14 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using EquipmentBorrowing.Application.Services;
+using EquipmentBorrowing.Desktop.Services;
 using EquipmentBorrowing.Domain;
 
 namespace EquipmentBorrowing.Desktop.ViewModels;
 
 public partial class StudentManagementViewModel : ViewModelBase
 {
-    private readonly StudentService? _studentService;
+    private readonly EquipmentBorrowingApiClient? _apiClient;
 
     public ObservableCollection<Student> Students { get; } = new();
 
@@ -38,7 +38,10 @@ public partial class StudentManagementViewModel : ViewModelBase
     [ObservableProperty]
     private string _editContactInfo = string.Empty;
 
-    // Feedback
+    // Loading & Feedback
+    [ObservableProperty]
+    private bool _isLoading;
+
     [ObservableProperty]
     private string? _feedbackMessage;
 
@@ -48,16 +51,14 @@ public partial class StudentManagementViewModel : ViewModelBase
     [ObservableProperty]
     private bool _hasFeedback;
 
-    // Fallback constructor
     public StudentManagementViewModel() : this(null!)
     {
     }
 
-    // DI Constructor
-    public StudentManagementViewModel(StudentService? studentService)
+    public StudentManagementViewModel(EquipmentBorrowingApiClient? apiClient)
     {
-        _studentService = studentService;
-        if (_studentService != null)
+        _apiClient = apiClient;
+        if (_apiClient != null)
         {
             _ = LoadStudentsAsync();
         }
@@ -82,15 +83,22 @@ public partial class StudentManagementViewModel : ViewModelBase
     [RelayCommand]
     public async Task LoadStudentsAsync()
     {
-        if (_studentService is null) return;
+        if (_apiClient is null) return;
 
+        IsLoading = true;
         try
         {
-            var list = await _studentService.GetAllStudentsAsync();
-            Students.Clear();
-            foreach (var student in list)
+            var res = await _apiClient.GetStudentsAsync();
+            if (!res.IsSuccess)
             {
-                Students.Add(student);
+                ShowFeedback(res.ErrorMessage ?? "Failed to load students.", false);
+                return;
+            }
+
+            Students.Clear();
+            foreach (var student in (res.Data ?? new()).OrderBy(s => s.FullName))
+            {
+                Students.Add(new Student(student.Id, student.StudentNumber, student.FullName, student.Contact, student.IsEligible));
             }
 
             if (SelectedStudent is not null)
@@ -102,40 +110,48 @@ public partial class StudentManagementViewModel : ViewModelBase
                 SelectedStudent = Students[0];
             }
         }
-        catch (Exception ex)
+        finally
         {
-            ShowFeedback($"Failed to load students: {ex.Message}", false);
+            IsLoading = false;
         }
     }
 
     [RelayCommand]
     public async Task RegisterStudentAsync()
     {
-        if (_studentService is null) return;
+        if (_apiClient is null) return;
 
-        var result = await _studentService.RegisterStudentAsync(
-            NewStudentNumber,
-            NewName,
-            string.IsNullOrWhiteSpace(NewContactInfo) ? null : NewContactInfo);
-
-        if (result.Success)
+        IsLoading = true;
+        try
         {
-            ShowFeedback(result.Message, true);
-            NewStudentNumber = string.Empty;
-            NewName = string.Empty;
-            NewContactInfo = string.Empty;
-            await LoadStudentsAsync();
+            var res = await _apiClient.CreateStudentAsync(
+                NewStudentNumber,
+                NewName,
+                string.IsNullOrWhiteSpace(NewContactInfo) ? null : NewContactInfo);
+
+            if (res.IsSuccess)
+            {
+                ShowFeedback($"Student '{NewName}' registered successfully.", true);
+                NewStudentNumber = string.Empty;
+                NewName = string.Empty;
+                NewContactInfo = string.Empty;
+                await LoadStudentsAsync();
+            }
+            else
+            {
+                ShowFeedback(res.ErrorMessage ?? "Failed to register student.", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback(result.Message, false);
+            IsLoading = false;
         }
     }
 
     [RelayCommand]
     public async Task UpdateStudentAsync()
     {
-        if (_studentService is null) return;
+        if (_apiClient is null) return;
 
         if (SelectedStudent is null)
         {
@@ -143,101 +159,93 @@ public partial class StudentManagementViewModel : ViewModelBase
             return;
         }
 
-        var result = await _studentService.UpdateStudentAsync(
-            SelectedStudent.Id,
-            EditStudentNumber,
-            EditName,
-            string.IsNullOrWhiteSpace(EditContactInfo) ? null : EditContactInfo);
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.UpdateStudentAsync(
+                SelectedStudent.Id,
+                EditStudentNumber,
+                EditName,
+                string.IsNullOrWhiteSpace(EditContactInfo) ? null : EditContactInfo);
 
-        if (result.Success)
-        {
-            ShowFeedback(result.Message, true);
-            var currentId = SelectedStudent.Id;
-            await LoadStudentsAsync();
-            SelectedStudent = Students.FirstOrDefault(s => s.Id == currentId);
+            if (res.IsSuccess)
+            {
+                ShowFeedback("Student details updated successfully.", true);
+                var currentId = SelectedStudent.Id;
+                await LoadStudentsAsync();
+                SelectedStudent = Students.FirstOrDefault(s => s.Id == currentId);
+            }
+            else
+            {
+                ShowFeedback(res.ErrorMessage ?? "Failed to update student.", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback(result.Message, false);
+            IsLoading = false;
         }
     }
 
     [RelayCommand]
     public async Task ToggleEligibilityAsync()
     {
-        if (_studentService is null) return;
-
         if (SelectedStudent is null)
         {
             ShowFeedback("Please select a student to change eligibility.", false);
             return;
         }
 
-        var newEligibility = !SelectedStudent.IsEligible;
-        var result = await _studentService.ChangeEligibilityAsync(SelectedStudent.Id, newEligibility);
-
-        if (result.Success)
-        {
-            ShowFeedback(result.Message, true);
-            var currentId = SelectedStudent.Id;
-            await LoadStudentsAsync();
-            SelectedStudent = Students.FirstOrDefault(s => s.Id == currentId);
-        }
-        else
-        {
-            ShowFeedback(result.Message, false);
-        }
+        await SetEligibilityAsync(!SelectedStudent.IsEligible);
     }
 
     [RelayCommand]
     public async Task PermitStudentAsync()
     {
-        if (_studentService is null) return;
-
         if (SelectedStudent is null)
         {
             ShowFeedback("Please select a student first.", false);
             return;
         }
 
-        var result = await _studentService.ChangeEligibilityAsync(SelectedStudent.Id, true);
-
-        if (result.Success)
-        {
-            ShowFeedback(result.Message, true);
-            var currentId = SelectedStudent.Id;
-            await LoadStudentsAsync();
-            SelectedStudent = Students.FirstOrDefault(s => s.Id == currentId);
-        }
-        else
-        {
-            ShowFeedback(result.Message, false);
-        }
+        await SetEligibilityAsync(true);
     }
 
     [RelayCommand]
     public async Task RestrictStudentAsync()
     {
-        if (_studentService is null) return;
-
         if (SelectedStudent is null)
         {
             ShowFeedback("Please select a student first.", false);
             return;
         }
 
-        var result = await _studentService.ChangeEligibilityAsync(SelectedStudent.Id, false);
+        await SetEligibilityAsync(false);
+    }
 
-        if (result.Success)
+    private async Task SetEligibilityAsync(bool isEligible)
+    {
+        if (_apiClient is null || SelectedStudent is null) return;
+
+        IsLoading = true;
+        try
         {
-            ShowFeedback(result.Message, true);
-            var currentId = SelectedStudent.Id;
-            await LoadStudentsAsync();
-            SelectedStudent = Students.FirstOrDefault(s => s.Id == currentId);
+            var res = await _apiClient.UpdateEligibilityAsync(SelectedStudent.Id, isEligible);
+            if (res.IsSuccess)
+            {
+                var actionText = isEligible ? "allowed to borrow" : "restricted from borrowing";
+                ShowFeedback($"{SelectedStudent.Name} is now {actionText}.", true);
+                var currentId = SelectedStudent.Id;
+                await LoadStudentsAsync();
+                SelectedStudent = Students.FirstOrDefault(s => s.Id == currentId);
+            }
+            else
+            {
+                ShowFeedback(res.ErrorMessage ?? "Failed to update eligibility.", false);
+            }
         }
-        else
+        finally
         {
-            ShowFeedback(result.Message, false);
+            IsLoading = false;
         }
     }
 

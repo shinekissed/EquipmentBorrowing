@@ -5,16 +5,14 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EquipmentBorrowing.Application.DTOs;
-using EquipmentBorrowing.Application.Services;
+using EquipmentBorrowing.Desktop.Services;
 using EquipmentBorrowing.Domain;
 
 namespace EquipmentBorrowing.Desktop.ViewModels;
 
 public partial class BorrowingHistoryViewModel : ViewModelBase
 {
-    private readonly BorrowingHistoryService? _historyService;
-    private readonly StudentService? _studentService;
-    private readonly EquipmentService? _equipmentService;
+    private readonly EquipmentBorrowingApiClient? _apiClient;
 
     // UC-07: Student History
     public ObservableCollection<Student> Students { get; } = new();
@@ -52,41 +50,49 @@ public partial class BorrowingHistoryViewModel : ViewModelBase
     [ObservableProperty]
     private bool _hasFeedback;
 
-    public BorrowingHistoryViewModel() : this(null!, null!, null!)
+    public BorrowingHistoryViewModel() : this(null!)
     {
     }
 
-    public BorrowingHistoryViewModel(
-        BorrowingHistoryService? historyService,
-        StudentService? studentService,
-        EquipmentService? equipmentService)
+    public BorrowingHistoryViewModel(EquipmentBorrowingApiClient? apiClient)
     {
-        _historyService = historyService;
-        _studentService = studentService;
-        _equipmentService = equipmentService;
-
-        _ = RefreshAsync();
+        _apiClient = apiClient;
+        if (_apiClient != null)
+        {
+            _ = RefreshAsync();
+        }
     }
 
     [RelayCommand]
     public async Task RefreshAsync()
     {
-        if (_studentService is null || _equipmentService is null) return;
+        if (_apiClient is null) return;
 
         try
         {
-            var students = await _studentService.GetAllStudentsAsync();
+            var stTask = _apiClient.GetStudentsAsync();
+            var eqTask = _apiClient.GetEquipmentAsync();
+            await Task.WhenAll(stTask, eqTask);
+
+            var stRes = stTask.Result;
+            var eqRes = eqTask.Result;
+
             Students.Clear();
-            foreach (var s in students.OrderBy(x => x.Name))
+            if (stRes.IsSuccess)
             {
-                Students.Add(s);
+                foreach (var s in (stRes.Data ?? new()).OrderBy(x => x.FullName))
+                {
+                    Students.Add(new Student(s.Id, s.StudentNumber, s.FullName, s.Contact, s.IsEligible));
+                }
             }
 
-            var equipment = await _equipmentService.GetAllEquipmentAsync();
             EquipmentList.Clear();
-            foreach (var e in equipment.OrderBy(x => x.Name))
+            if (eqRes.IsSuccess)
             {
-                EquipmentList.Add(e);
+                foreach (var e in (eqRes.Data ?? new()).OrderBy(x => x.Name))
+                {
+                    EquipmentList.Add(new Equipment(e.Id, e.EquipmentCode, e.Name, e.Description, e.IsAvailable));
+                }
             }
 
             if (Students.Count > 0 && SelectedStudent is null)
@@ -116,24 +122,47 @@ public partial class BorrowingHistoryViewModel : ViewModelBase
 
     private async Task LoadStudentHistoryAsync(int studentId)
     {
-        if (_historyService is null) return;
+        if (_apiClient is null) return;
 
         IsStudentHistoryLoading = true;
         try
         {
-            var list = await _historyService.GetStudentBorrowingHistoryAsync(studentId);
+            var res = await _apiClient.GetStudentHistoryAsync(studentId);
             StudentHistory.Clear();
-            foreach (var record in list)
+
+            if (res.IsSuccess && res.Data != null)
             {
-                StudentHistory.Add(record);
+                foreach (var r in res.Data)
+                {
+                    DateTime.TryParse(r.BorrowedDate, out var dateBorrowed);
+                    DateTime.TryParse(r.ExpectedReturnDate, out var expectedDate);
+                    DateTime? actualDate = null;
+                    if (!string.IsNullOrEmpty(r.ReturnedDate) && DateTime.TryParse(r.ReturnedDate, out var ad))
+                        actualDate = ad;
+
+                    Enum.TryParse<BorrowingStatus>(r.Status, out var status);
+
+                    StudentHistory.Add(new BorrowingRecordDto(
+                        r.Id,
+                        r.StudentId,
+                        r.StudentNumber,
+                        r.FullName,
+                        r.EquipmentId,
+                        r.EquipmentCode,
+                        r.EquipmentName,
+                        dateBorrowed,
+                        expectedDate,
+                        actualDate,
+                        status
+                    ));
+                }
             }
+            else
+            {
+                ShowFeedback(res.ErrorMessage ?? "Failed to load student history.", false);
+            }
+
             HasNoStudentHistory = StudentHistory.Count == 0;
-        }
-        catch (Exception ex)
-        {
-            ShowFeedback($"Error loading student history: {ex.Message}", false);
-            StudentHistory.Clear();
-            HasNoStudentHistory = true;
         }
         finally
         {
@@ -156,24 +185,47 @@ public partial class BorrowingHistoryViewModel : ViewModelBase
 
     private async Task LoadEquipmentHistoryAsync(int equipmentId)
     {
-        if (_historyService is null) return;
+        if (_apiClient is null) return;
 
         IsEquipmentHistoryLoading = true;
         try
         {
-            var list = await _historyService.GetEquipmentBorrowingHistoryAsync(equipmentId);
+            var res = await _apiClient.GetEquipmentHistoryAsync(equipmentId);
             EquipmentHistory.Clear();
-            foreach (var record in list)
+
+            if (res.IsSuccess && res.Data != null)
             {
-                EquipmentHistory.Add(record);
+                foreach (var r in res.Data)
+                {
+                    DateTime.TryParse(r.BorrowedDate, out var dateBorrowed);
+                    DateTime.TryParse(r.ExpectedReturnDate, out var expectedDate);
+                    DateTime? actualDate = null;
+                    if (!string.IsNullOrEmpty(r.ReturnedDate) && DateTime.TryParse(r.ReturnedDate, out var ad))
+                        actualDate = ad;
+
+                    Enum.TryParse<BorrowingStatus>(r.Status, out var status);
+
+                    EquipmentHistory.Add(new BorrowingRecordDto(
+                        r.Id,
+                        r.StudentId,
+                        r.StudentNumber,
+                        r.FullName,
+                        r.EquipmentId,
+                        r.EquipmentCode,
+                        r.EquipmentName,
+                        dateBorrowed,
+                        expectedDate,
+                        actualDate,
+                        status
+                    ));
+                }
             }
+            else
+            {
+                ShowFeedback(res.ErrorMessage ?? "Failed to load equipment history.", false);
+            }
+
             HasNoEquipmentHistory = EquipmentHistory.Count == 0;
-        }
-        catch (Exception ex)
-        {
-            ShowFeedback($"Error loading equipment history: {ex.Message}", false);
-            EquipmentHistory.Clear();
-            HasNoEquipmentHistory = true;
         }
         finally
         {

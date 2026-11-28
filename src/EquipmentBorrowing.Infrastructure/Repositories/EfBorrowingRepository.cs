@@ -81,26 +81,41 @@ public class EfBorrowingRepository : IBorrowingRepository
 
     public async Task<List<BorrowingRecordDto>> GetHistoryByStudentIdAsync(int studentId, CancellationToken cancellationToken = default)
     {
-        return await ProjectToDto(_context.Borrowings.AsNoTracking().Where(b => b.StudentId == studentId))
+        var borrowings = await _context.Borrowings.AsNoTracking()
+            .Include(b => b.Student)
+            .Include(b => b.Equipment)
+            .Where(b => b.StudentId == studentId)
             .OrderByDescending(b => b.DateBorrowed)
             .ThenByDescending(b => b.Id)
             .ToListAsync(cancellationToken);
+
+        return borrowings.Select(MapToDto).ToList();
     }
 
     public async Task<List<BorrowingRecordDto>> GetHistoryByEquipmentIdAsync(int equipmentId, CancellationToken cancellationToken = default)
     {
-        return await ProjectToDto(_context.Borrowings.AsNoTracking().Where(b => b.EquipmentId == equipmentId))
+        var borrowings = await _context.Borrowings.AsNoTracking()
+            .Include(b => b.Student)
+            .Include(b => b.Equipment)
+            .Where(b => b.EquipmentId == equipmentId)
             .OrderByDescending(b => b.DateBorrowed)
             .ThenByDescending(b => b.Id)
             .ToListAsync(cancellationToken);
+
+        return borrowings.Select(MapToDto).ToList();
     }
 
     public async Task<List<BorrowingRecordDto>> GetActiveBorrowingsAsync(CancellationToken cancellationToken = default)
     {
-        return await ProjectToDto(_context.Borrowings.AsNoTracking().Where(b => b.Status == BorrowingStatus.Active))
+        var borrowings = await _context.Borrowings.AsNoTracking()
+            .Include(b => b.Student)
+            .Include(b => b.Equipment)
+            .Where(b => b.Status == BorrowingStatus.Active)
             .OrderBy(b => b.ExpectedReturnDate)
             .ThenBy(b => b.Id)
             .ToListAsync(cancellationToken);
+
+        return borrowings.Select(MapToDto).ToList();
     }
 
     public async Task<List<BorrowingRecordDto>> QueryBorrowingsAsync(
@@ -110,7 +125,10 @@ public class EfBorrowingRepository : IBorrowingRepository
         bool sortAscending,
         CancellationToken cancellationToken = default)
     {
-        var query = _context.Borrowings.AsNoTracking();
+        var query = _context.Borrowings.AsNoTracking()
+            .Include(b => b.Student)
+            .Include(b => b.Equipment)
+            .AsQueryable();
 
         // 1. Status Filter
         if (statusFilter == BorrowingStatusFilter.Active)
@@ -129,24 +147,23 @@ public class EfBorrowingRepository : IBorrowingRepository
                 b.Equipment!.Identifier.ToLower().Contains(trimmed));
         }
 
-        var dtoQuery = ProjectToDto(query);
-
         // 3. Sorting with stable tie-breaker (BR-17)
-        dtoQuery = (sortField, sortAscending) switch
+        query = (sortField, sortAscending) switch
         {
-            (BorrowingSortField.CheckoutDate, true) => dtoQuery.OrderBy(b => b.DateBorrowed).ThenBy(b => b.Id),
-            (BorrowingSortField.CheckoutDate, false) => dtoQuery.OrderByDescending(b => b.DateBorrowed).ThenByDescending(b => b.Id),
-            (BorrowingSortField.ExpectedReturnDate, true) => dtoQuery.OrderBy(b => b.ExpectedReturnDate).ThenBy(b => b.Id),
-            (BorrowingSortField.ExpectedReturnDate, false) => dtoQuery.OrderByDescending(b => b.ExpectedReturnDate).ThenByDescending(b => b.Id),
-            _ => dtoQuery.OrderByDescending(b => b.DateBorrowed).ThenByDescending(b => b.Id)
+            (BorrowingSortField.CheckoutDate, true) => query.OrderBy(b => b.DateBorrowed).ThenBy(b => b.Id),
+            (BorrowingSortField.CheckoutDate, false) => query.OrderByDescending(b => b.DateBorrowed).ThenByDescending(b => b.Id),
+            (BorrowingSortField.ExpectedReturnDate, true) => query.OrderBy(b => b.ExpectedReturnDate).ThenBy(b => b.Id),
+            (BorrowingSortField.ExpectedReturnDate, false) => query.OrderByDescending(b => b.ExpectedReturnDate).ThenByDescending(b => b.Id),
+            _ => query.OrderByDescending(b => b.DateBorrowed).ThenByDescending(b => b.Id)
         };
 
-        return await dtoQuery.ToListAsync(cancellationToken);
+        var list = await query.ToListAsync(cancellationToken);
+        return list.Select(MapToDto).ToList();
     }
 
-    private static IQueryable<BorrowingRecordDto> ProjectToDto(IQueryable<Borrowing> query)
+    private static BorrowingRecordDto MapToDto(Borrowing b)
     {
-        return query.Select(b => new BorrowingRecordDto(
+        return new BorrowingRecordDto(
             b.Id,
             b.StudentId,
             b.Student != null ? b.Student.StudentNumber : string.Empty,
@@ -158,7 +175,7 @@ public class EfBorrowingRepository : IBorrowingRepository
             b.ExpectedReturnDate,
             b.ActualReturnDate,
             b.Status
-        ));
+        );
     }
 }
 

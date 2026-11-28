@@ -2,13 +2,9 @@ using System;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using EquipmentBorrowing.Application.Interfaces;
-using EquipmentBorrowing.Application.Services;
+using EquipmentBorrowing.Desktop.Services;
 using EquipmentBorrowing.Desktop.ViewModels;
 using EquipmentBorrowing.Desktop.Views;
-using EquipmentBorrowing.Infrastructure.Persistence;
-using EquipmentBorrowing.Infrastructure.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EquipmentBorrowing.Desktop;
@@ -28,13 +24,6 @@ public partial class App : Avalonia.Application
         ConfigureServices(serviceCollection);
         Services = serviceCollection.BuildServiceProvider();
 
-        // Automatically ensure the database & tables exist on startup
-        using (var scope = Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<EquipmentBorrowingDbContext>();
-            db.Database.Migrate();
-        }
-
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = new MainWindow
@@ -48,24 +37,15 @@ public partial class App : Avalonia.Application
 
     private static void ConfigureServices(IServiceCollection services)
     {
-        // 1. Configure PostgreSQL Database Connection
-        services.AddDbContext<EquipmentBorrowingDbContext>(options =>
-            options.UseNpgsql(Environment.GetEnvironmentVariable("EQUIPMENT_BORROWING_DB_CONN")
-                ?? EquipmentBorrowingDbContext.DefaultConnectionString), ServiceLifetime.Transient);
+        // 1. Configure HTTP Client pointing to ASP.NET Core REST API
+        var apiBaseUrl = Environment.GetEnvironmentVariable("EQUIPMENT_BORROWING_API_URL") ?? "http://localhost:5100";
+        services.AddHttpClient<EquipmentBorrowingApiClient>(client =>
+        {
+            client.BaseAddress = new Uri(apiBaseUrl);
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
 
-        // 2. Register Database-Backed Repositories (Part J)
-        services.AddTransient<IStudentRepository, EfStudentRepository>();
-        services.AddTransient<IEquipmentRepository, EfEquipmentRepository>();
-        services.AddTransient<IBorrowingRepository, EfBorrowingRepository>();
-
-        // 3. Register Application Services
-        services.AddTransient<BorrowEquipmentService>();
-        services.AddTransient<ReturnEquipmentService>();
-        services.AddTransient<StudentService>();
-        services.AddTransient<EquipmentService>();
-        services.AddTransient<BorrowingHistoryService>();
-
-        // 4. Register ViewModels
+        // 2. Register ViewModels (consuming ApiClient asynchronously)
         services.AddTransient<EquipmentViewModel>();
         services.AddTransient<BorrowingsViewModel>();
         services.AddTransient<StudentManagementViewModel>();
