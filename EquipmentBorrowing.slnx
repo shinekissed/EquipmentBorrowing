@@ -3,6 +3,7 @@
     <File Path="database-queries.sql" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/EquipmentBorrowing.Api/EquipmentBorrowing.Api.csproj" />
     <Project Path="src/EquipmentBorrowing.Application/EquipmentBorrowing.Application.csproj" />
     <Project Path="src/EquipmentBorrowing.ConsoleDemo/EquipmentBorrowing.ConsoleDemo.csproj" />
     <Project Path="src/EquipmentBorrowing.Desktop/EquipmentBorrowing.Desktop.csproj" />
