@@ -58,6 +58,8 @@ public partial class EquipmentViewModel : ViewModelBase
     [ObservableProperty]
     private bool _hasFeedback;
 
+    private bool _hasRefreshError;
+
     public Action? OnBorrowSucceeded { get; set; }
 
     public EquipmentViewModel() : this(null!)
@@ -108,14 +110,21 @@ public partial class EquipmentViewModel : ViewModelBase
 
             if (!eqRes.IsSuccess)
             {
-                ShowFeedback(eqRes.ErrorMessage ?? "Failed to load equipment from API.", false);
+                ShowFeedback(eqRes.ErrorMessage ?? "Failed to load equipment from API.", false, isRefreshError: true);
                 return;
             }
 
             if (!stRes.IsSuccess)
             {
-                ShowFeedback(stRes.ErrorMessage ?? "Failed to load students from API.", false);
+                ShowFeedback(stRes.ErrorMessage ?? "Failed to load students from API.", false, isRefreshError: true);
                 return;
+            }
+
+            if (_hasRefreshError)
+            {
+                _hasRefreshError = false;
+                HasFeedback = false;
+                FeedbackMessage = null;
             }
 
             EquipmentList.Clear();
@@ -260,8 +269,9 @@ public partial class EquipmentViewModel : ViewModelBase
         }
     }
 
-    private void ShowFeedback(string message, bool isSuccess)
+    private void ShowFeedback(string message, bool isSuccess, bool isRefreshError = false)
     {
+        _hasRefreshError = isRefreshError;
         FeedbackMessage = message;
         IsFeedbackSuccess = isSuccess;
         HasFeedback = true;

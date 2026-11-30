@@ -18,19 +18,22 @@ public class BorrowingsController : ControllerBase
     private readonly IStudentRepository _studentRepo;
     private readonly IEquipmentRepository _equipmentRepo;
     private readonly IBorrowingRepository _borrowingRepo;
+    private readonly TimeProvider _clock;
 
     public BorrowingsController(
         EquipmentBorrowingDbContext context,
         BorrowEquipmentService borrowService,
         IStudentRepository studentRepo,
         IEquipmentRepository equipmentRepo,
-        IBorrowingRepository borrowingRepo)
+        IBorrowingRepository borrowingRepo,
+        TimeProvider clock)
     {
         _context = context;
         _borrowService = borrowService;
         _studentRepo = studentRepo;
         _equipmentRepo = equipmentRepo;
         _borrowingRepo = borrowingRepo;
+        _clock = clock;
     }
 
     // API-10: POST /api/v1/borrowings
@@ -38,7 +41,7 @@ public class BorrowingsController : ControllerBase
     public async Task<IActionResult> BorrowSingle([FromBody] BorrowSingleRequest req, CancellationToken ct)
     {
         // BR-11: Expected return date must be strictly later than today
-        if (req.ExpectedReturnDate.Date <= DateTime.Today)
+        if (req.ExpectedReturnDate.Date <= _clock.GetLocalNow().Date)
             return BadRequest(new ErrorResponse("INVALID_DATE", "Expected return date must be later than the checkout date."));
 
         // Student existence (404)
@@ -83,7 +86,7 @@ public class BorrowingsController : ControllerBase
         if (req.EquipmentIds.Distinct().Count() != req.EquipmentIds.Count)
             return BadRequest(new ErrorResponse("DUPLICATE_ITEMS", "Multi-item checkout cannot contain duplicate equipment items."));
 
-        if (req.ExpectedReturnDate.Date <= DateTime.Today)
+        if (req.ExpectedReturnDate.Date <= _clock.GetLocalNow().Date)
             return BadRequest(new ErrorResponse("INVALID_DATE", "Expected return date must be later than the checkout date."));
 
         // Student existence
@@ -157,7 +160,7 @@ public class BorrowingsController : ControllerBase
         if (borrowing.Status == BorrowingStatus.Returned)
             return Conflict(new ErrorResponse("ALREADY_RETURNED", $"Borrowing {id} has already been returned."));
 
-        borrowing.MarkAsReturned();
+        borrowing.MarkAsReturned(_clock.GetUtcNow().UtcDateTime);
         if (borrowing.Equipment != null)
         {
             borrowing.Equipment.MarkAsReturned();

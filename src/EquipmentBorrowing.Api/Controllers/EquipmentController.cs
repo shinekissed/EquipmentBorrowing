@@ -1,4 +1,4 @@
-﻿using EquipmentBorrowing.Api.DTOs;
+using EquipmentBorrowing.Api.DTOs;
 using EquipmentBorrowing.Application.Interfaces;
 using EquipmentBorrowing.Application.Services;
 using EquipmentBorrowing.Domain;
@@ -71,6 +71,10 @@ public class EquipmentController : ControllerBase
 
     // API-08: POST /api/v1/equipment
     [HttpPost]
+    [ProducesResponseType<EquipmentResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> Create([FromBody] CreateEquipmentRequest req, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(req.EquipmentCode) || string.IsNullOrWhiteSpace(req.Name))
