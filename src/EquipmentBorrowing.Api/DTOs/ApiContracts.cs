@@ -1,4 +1,4 @@
-﻿namespace EquipmentBorrowing.Api.DTOs;
+namespace EquipmentBorrowing.Api.DTOs;
 
 // Standard Error Response format required by Section 2
 public record ErrorResponse(string Code, string Message);
@@ -18,6 +18,7 @@ public record CreateEquipmentRequest(
     string? Description
 );
 
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public record UpdateEquipmentRequest(
     string EquipmentCode,
     string Name,

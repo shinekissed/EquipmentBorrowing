@@ -196,6 +196,11 @@ public class EquipmentBorrowingApiClient
                 ErrorMessage = message
             };
         }
+        catch (HttpRequestException ex) when (
+            ex.HttpRequestError == HttpRequestError.ResponseEnded && IsCheckout(method, url))
+        {
+            return CheckoutOutcomeUnknown<T>();
+        }
         catch (HttpRequestException)
         {
             // Unreachable API: No HTTP response exists
@@ -229,4 +234,14 @@ public class EquipmentBorrowingApiClient
             };
         }
     }
+
+    private static bool IsCheckout(HttpMethod method, string url) =>
+        method == HttpMethod.Post &&
+        (url == "/api/v1/borrowings" || url == "/api/v1/checkout-requests");
+
+    private static ApiResponse<T> CheckoutOutcomeUnknown<T>() => new()
+    {
+        ErrorCode = "CHECKOUT_OUTCOME_UNKNOWN",
+        ErrorMessage = "The checkout outcome is unknown. Check borrowing history before retrying."
+    };
 }

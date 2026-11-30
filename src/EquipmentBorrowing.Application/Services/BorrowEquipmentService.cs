@@ -8,15 +8,18 @@ public class BorrowEquipmentService
     private readonly IStudentRepository _studentRepository;
     private readonly IEquipmentRepository _equipmentRepository;
     private readonly IBorrowingRepository _borrowingRepository;
+    private readonly TimeProvider _clock;
 
     public BorrowEquipmentService(
         IStudentRepository studentRepository,
         IEquipmentRepository equipmentRepository,
-        IBorrowingRepository borrowingRepository)
+        IBorrowingRepository borrowingRepository,
+        TimeProvider? clock = null)
     {
         _studentRepository = studentRepository;
         _equipmentRepository = equipmentRepository;
         _borrowingRepository = borrowingRepository;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<BorrowResult> ExecuteAsync(
@@ -51,7 +54,7 @@ public class BorrowEquipmentService
             id: GenerateBorrowingId(),
             studentId: studentId,
             equipmentId: equipmentId,
-            dateBorrowed: DateTime.UtcNow,
+            dateBorrowed: _clock.GetUtcNow().UtcDateTime,
             expectedReturnDate: expectedReturnDate);
 
         await _borrowingRepository.AddAsync(borrowing, cancellationToken);
@@ -77,7 +80,7 @@ public class BorrowEquipmentService
             return BorrowResult.Fail("Duplicate equipment selections detected. Multi-item checkout requires distinct items (BR-12).");
 
         // BR-11: Expected return date must be strictly after checkout date
-        if (expectedReturnDate.Date <= DateTime.Today)
+        if (expectedReturnDate.Date <= _clock.GetLocalNow().Date)
             return BorrowResult.Fail("Expected return date must be later than the checkout date (BR-11).");
 
         // BR-08: Student must exist
@@ -111,7 +114,7 @@ public class BorrowEquipmentService
 
         // Prepare domain entities
         var borrowings = new List<Borrowing>();
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
         foreach (var eq in equipmentItems)
         {
             eq.MarkAsBorrowed();

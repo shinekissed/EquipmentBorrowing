@@ -22,7 +22,7 @@
                     BorderThickness="1" 
                     CornerRadius="8" 
                     Padding="14">
-                <Grid RowDefinitions="Auto,*">
+                <Grid RowDefinitions="Auto,Auto,*">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="4,0,0,10">
                         <TextBlock Grid.Column="0" 
                                    Text="EQUIPMENT INVENTORY" 
@@ -40,7 +40,12 @@
                                 CornerRadius="4"/>
                     </Grid>
 
-                    <ListBox Grid.Row="1"
+                    <TextBlock Grid.Row="1"
+                               Text="Loading equipment..."
+                               IsVisible="{Binding IsLoading}"
+                               Margin="4,0,0,8"/>
+
+                    <ListBox Grid.Row="2"
                              ItemsSource="{Binding EquipmentList}"
                              SelectedItem="{Binding SelectedEquipment}">
                         <ListBox.ItemTemplate>
@@ -86,7 +91,7 @@
                     BorderThickness="1" 
                     CornerRadius="8" 
                     Padding="18">
-                <Grid RowDefinitions="Auto,*">
+                <Grid RowDefinitions="Auto,Auto,*">
 
                     <!-- Feedback & Validation Banner -->
                     <Border Grid.Row="0"
